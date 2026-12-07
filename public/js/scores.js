@@ -14,10 +14,11 @@ function teamLine(t, isHome) {
 
 function card(e) {
   const st = e.status.state;
-  const chip = st === 'in' ? `<span class="status-chip live">● ${esc(e.status.shortDetail || 'LIVE')}</span>`
+  const fallback = e.source === 'odds_api_scores';
+  const chip = st === 'unknown' ? `<span class="status-chip">Status unconfirmed</span>` : st === 'in' && fallback ? `<span class="status-chip">Score snapshot</span>` : st === 'in' ? `<span class="status-chip live">● ${esc(e.status.shortDetail || 'LIVE')}</span>`
     : st === 'post' ? `<span class="status-chip">Final</span>`
     : `<span class="status-chip">${esc(fmtTime(e.date))}</span>`;
-  const score = (t) => t.score != null ? `<span class="score-num ${t.winner ? 'winner' : ''}">${t.score}</span>` : '<span class="score-num"></span>';
+  const score = (t) => t.score != null ? `<span class="score-num ${t.winner ? 'winner' : ''}">${esc(t.score)}</span>` : '<span class="score-num"></span>';
   const meta = [e.venue ? esc(e.venue) : '', (e.broadcasts || []).slice(0, 2).map(esc).join(' / '), e.week ? `Week ${e.week}` : ''].filter(Boolean).join(' · ');
   return `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -27,8 +28,8 @@ function card(e) {
     <div class="score-row">${teamLine(e.away)}${score(e.away)}</div>
     <div class="score-row">${teamLine(e.home)}${score(e.home)}</div>
     ${meta ? `<div class="delayed-note">${meta}</div>` : ''}
-    <a class="sg-gamecenter-link" href="/matchup/${encodeURIComponent(current)}/${encodeURIComponent(e.id)}/${encodeURIComponent(String(e.date).slice(0,10).replaceAll("-",""))}">Read matchup →</a>
-    <a class="sg-gamecenter-link" href="/game?league=${encodeURIComponent(current)}&id=${encodeURIComponent(e.id)}&date=${encodeURIComponent(String(e.date).slice(0,10).replaceAll('-',''))}">Open Game Center →</a>
+    ${fallback ? '<div class="delayed-note">Alternate score provider · Game Center unavailable</div>' : `<a class="sg-gamecenter-link" href="/matchup/${encodeURIComponent(current)}/${encodeURIComponent(e.id)}/${encodeURIComponent(String(e.date).slice(0,10).replaceAll("-",""))}">Read matchup →</a>
+    <a class="sg-gamecenter-link" href="/game?league=${encodeURIComponent(current)}&id=${encodeURIComponent(e.id)}&date=${encodeURIComponent(String(e.date).slice(0,10).replaceAll('-',''))}">Open Game Center →</a>`}
   </div>`;
 }
 
@@ -38,7 +39,7 @@ async function load() {
   const league = current;
   const wrap = document.getElementById('scores-wrap');
   try {
-    const { res, data } = await api('/api/scores?league=' + league);
+    const { res, data } = await api('/api/scores?league=' + league + (league === 'ncaaf' ? '&scoreFallback=1' : ''));
     if (request !== loadSequence) return;
     if (!res.ok || !data?.leagues?.[league]) throw new Error('score_service_unavailable');
     const lg = data.leagues[league];
@@ -57,7 +58,8 @@ async function load() {
     const upcoming = events.filter(e => e.status.state === 'pre' && isToday(e.date));
     const done = events.filter(e => e.status.state === 'post' && isToday(e.date));
     // Show today's games first; on off-days show the next scheduled games instead of a blank scoreboard.
-    const ordered = [...live, ...upcoming, ...done];
+    const unknown = events.filter(e => e.status.state === 'unknown' && isToday(e.date));
+    const ordered = [...live, ...upcoming, ...done, ...unknown];
     const nextGames = events.filter(e => e.status.state === 'pre' && new Date(e.date).getTime() >= Date.now()).slice(0, 16);
     const displayGames = ordered.length ? ordered : nextGames;
     wrap.innerHTML = displayGames.length ? displayGames.map(card).join('')
@@ -65,7 +67,7 @@ async function load() {
     if (warning) {
       const stamp = new Date(lg.fetchedAt || '');
       const updated = Number.isFinite(stamp.getTime()) ? ' Last updated: ' + stamp.toLocaleString() + '.' : '';
-      warning.textContent = '⚠ Score feed delayed — showing cached scores.' + updated;
+      warning.textContent = (lg.source === 'odds_api_scores' ? '⚠ ESPN unavailable — alternate score snapshot, refreshed at most once per 24 hours; not live.' : '⚠ Score feed delayed — showing cached scores.') + updated;
       warning.style.display = lg.delayed ? '' : 'none';
     }
   } catch {
