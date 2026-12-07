@@ -160,3 +160,14 @@ export function getLineHistory(gameKeyStr, { book, market, side } = {}) {
   sql += ' ORDER BY ts ASC LIMIT 500';
   return db.prepare(sql).all(...params);
 }
+
+// Describe stored quote coverage without refreshing external data or inferring betting volume.
+export function getMarketCoverage(league) {
+  const rows = db.prepare(`SELECT league, COUNT(DISTINCT game_key) AS games,
+    COUNT(DISTINCT book) AS books, COUNT(DISTINCT market) AS markets,
+    COUNT(*) AS observations, MAX(ts) AS latestAt
+    FROM odds_history
+    WHERE ts >= datetime('now', '-7 days')${league ? ' AND league = ?' : ''}
+    GROUP BY league ORDER BY league`).all(...(league ? [league] : []));
+  return rows.map(r => ({ ...r, latestAt: r.latestAt ? r.latestAt.replace(' ', 'T') + 'Z' : null }));
+}

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { db } from '../src/db.js';
 import {
   gameKey, detectMove, steamDirections, snapshotOdds,
-  getMovements, getLineHistory, movementSummary, MOVE_THRESHOLDS,
+  getMovements, getLineHistory, movementSummary, MOVE_THRESHOLDS, getMarketCoverage,
 } from '../src/providers/movement.js';
 
 // Use rolling UTC timestamps so movement's three-day lookback stays testable.
@@ -138,5 +138,19 @@ describe('getLineHistory + movementSummary', () => {
     assert.equal(s.draftkings.current.price, -140);
     assert.equal(s.draftkings.moved, true);
     assert.equal(s.draftkings.points.length, 2);
+  });
+});
+
+
+describe('stored market coverage', () => {
+  it('counts observed quotes, not betting volume, within seven days', () => {
+    snapRow('coverage-game', 'dk', 'h2h', 'home', -110, null, recentEarlier);
+    snapRow('coverage-game', 'fd', 'spreads', 'home', -110, -3, recentLater);
+    snapRow('expired', 'other', 'h2h', 'home', -110, null, '2020-01-01 00:00:00');
+    const rows = getMarketCoverage('nfl');
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0], { league:'nfl', games:1, books:2, markets:2, observations:2, latestAt:recentLater.replace(' ', 'T') + 'Z' });
+    assert.deepEqual(getMarketCoverage('nba'), []);
+    assert.deepEqual(getMarketCoverage(), rows);
   });
 });
