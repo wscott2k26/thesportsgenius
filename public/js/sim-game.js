@@ -1,5 +1,5 @@
 import { api, esc, fmtTime } from './app.js';
-import { fieldMarkup, updateField } from './sim-field.js';
+import { fieldMarkup, updateField } from './sim-field.js?v=2';
 
 const root = document.getElementById('game-root');
 const id = new URLSearchParams(location.search).get('id');
@@ -65,77 +65,48 @@ function propsTable(props, e) {
     <table class="bet-table"><thead><tr><th>Player</th><th>Projection</th><th>Market line</th><th>Sim probability</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-// ------------------------- play-by-play viewer -------------------------
-let pbp = null, pbpIdx = 0, pbpTimer = null;
-function renderPbp() {
-  const box = document.getElementById('pbp-drives');
-  const scoreEl = document.getElementById('pbp-score');
-  const wpEl = document.getElementById('pbp-wp');
-  const wpBar = document.getElementById('pbp-wpbar');
-  if (!box || !pbp) return;
-  const { drives, final } = pbp.sampled;
-  const shown = drives.slice(0, pbpIdx);
-  const last = shown[shown.length - 1];
-  const hs = last ? last.homeScore : 0, as = last ? last.awayScore : 0;
-  const wp = last ? last.wpHome : pbp.winProbStart;
-  updateField(document, last, pbp.event, pbpIdx >= drives.length, drives.length);
-  scoreEl.textContent = `${pbp.event.away.abbr} ${as} — ${hs} ${pbp.event.home.abbr}`;
-  wpEl.textContent = `${pbp.event.home.abbr} win probability: ${(wp * 100).toFixed(1)}%`;
-  wpBar.style.width = `${(wp * 100).toFixed(1)}%`;
-  box.innerHTML = shown.map((d, i) => `<div class="drive-row ${i === shown.length - 1 ? 'current' : ''}">
-      <span class="dn">#${d.n}</span>
-      <span class="dt"><b>${esc(d.team === 'home' ? pbp.event.home.abbr : pbp.event.away.abbr)}</b> — ${esc(d.text)} <span class="meta">Q${d.quarter} ${esc(d.clock)}</span></span>
-      <span class="drive-pts ${ptsClass(d.points)}">+${d.points}</span>
-      <span class="ds">${d.awayScore}–${d.homeScore}</span>
-      <span class="dw">WP ${(d.wpHome * 100).toFixed(0)}%</span>
-    </div>`).join('') || '<p class="reason">Press play or step to watch the sampled game unfold.</p>';
-  if (pbpIdx >= drives.length) {
-    box.innerHTML += `<p class="reason" style="margin-top:10px"><b>Final (sampled): ${esc(pbp.event.away.abbr)} ${pbp.sampled.finalAway} — ${pbp.sampled.finalHome} ${esc(pbp.event.home.abbr)}</b>${pbp.sampled.overtime ? ' (OT)' : ''}. One plausible world out of the 10,000 — the aggregate probabilities above are the product, not this single game.</p>`;
-    stopPbp();
-  }
-  // Keep the field in view on mobile; scroll only the drive log.
-  box.scrollTop = box.scrollHeight;
+// ------------------------- play-sequence viewer -------------------------
+let pbp=null,pbpIdx=0,pbpTimer=null,pbpSpeed=1;
+function renderPbp(){
+  const box=document.getElementById('pbp-drives');
+  if(!box||!pbp)return;
+  const {plays,drives}=pbp.sampled,shown=plays.slice(0,pbpIdx),last=shown.at(-1),finished=pbpIdx>=plays.length;
+  const hs=last?.homeScore??0,as=last?.awayScore??0;
+  const wp=shown.findLast(p=>p.wpHome!=null)?.wpHome??pbp.winProbStart;
+  updateField(document,last,pbp.event,finished,drives.length,pbpSpeed);
+  document.getElementById('pbp-score').textContent=pbp.event.away.abbr+' '+as+' — '+hs+' '+pbp.event.home.abbr;
+  document.getElementById('pbp-wp').textContent=pbp.event.home.abbr+' win probability (last completed drive): '+(wp*100).toFixed(1)+'%';
+  document.getElementById('pbp-wpbar').style.width=(wp*100).toFixed(1)+'%';
+  document.getElementById('pbp-progress').textContent=pbpIdx+' / '+plays.length+' simulated plays';
+  document.getElementById('pbp-step').disabled=finished;document.getElementById('pbp-drive-step').disabled=finished;
+  box.innerHTML=shown.slice(-60).map((p,i)=>`<div class="drive-row ${i===Math.min(shown.length,60)-1?'current':''}"><span class="dn">#${esc(p.n)}</span><span class="dt"><b>${esc(pbp.event[p.team].abbr)}</b> — ${esc(p.text)} <span class="meta">Drive ${esc(p.drive)} · ${p.quarter===5?'OT':'Q'+esc(p.quarter)} ${esc(p.clock)}</span></span><span class="drive-pts ${ptsClass(p.points)}">+${esc(p.points)}</span><span class="ds">${esc(p.awayScore)}–${esc(p.homeScore)}</span></div>`).join('')||'<p class="reason">Press Play or Step play to watch the sampled game unfold.</p>';
+  if(finished){box.innerHTML+=`<p class="reason"><b>Final (sampled): ${esc(pbp.event.away.abbr)} ${esc(pbp.sampled.finalAway)} — ${esc(pbp.sampled.finalHome)} ${esc(pbp.event.home.abbr)}</b>${pbp.sampled.overtime?' (OT)':''}. This is one synthetic game, not a prediction of the actual play sequence.</p>`;stopPbp();}
+  box.scrollTop=box.scrollHeight;
 }
-function stopPbp() {
-  if (pbpTimer) { clearInterval(pbpTimer); pbpTimer = null; }
-  const btn = document.getElementById('pbp-play');
-  if (btn) btn.textContent = '▶ Play';
+function stopPbp(){if(pbpTimer){clearInterval(pbpTimer);pbpTimer=null;}const btn=document.getElementById('pbp-play');if(btn)btn.textContent='▶ Play';}
+function startPbp(){if(pbpIdx>=pbp.sampled.plays.length){pbpIdx=0;renderPbp();}document.getElementById('pbp-play').textContent='⏸ Pause';pbpTimer=setInterval(()=>{if(pbpIdx<pbp.sampled.plays.length)pbpIdx++;renderPbp();},1000/pbpSpeed);}
+function wirePbp(){
+  document.getElementById('pbp-play').addEventListener('click',()=>pbpTimer?stopPbp():startPbp());
+  document.getElementById('pbp-step').addEventListener('click',()=>{stopPbp();pbpIdx=Math.min(pbpIdx+1,pbp.sampled.plays.length);renderPbp();});
+  document.getElementById('pbp-drive-step').addEventListener('click',()=>{stopPbp();while(pbpIdx<pbp.sampled.plays.length){if(pbp.sampled.plays[pbpIdx++].driveEnd)break;}renderPbp();});
+  document.getElementById('pbp-reset').addEventListener('click',()=>{stopPbp();pbpIdx=0;renderPbp();});
+  document.getElementById('pbp-speed').addEventListener('change',e=>{const running=!!pbpTimer;stopPbp();pbpSpeed=Number(e.target.value)||1;if(running)startPbp();});
 }
-function wirePbp() {
-  document.getElementById('pbp-play').addEventListener('click', () => {
-    if (pbpTimer) { stopPbp(); return; }
-    if (pbpIdx >= pbp.sampled.drives.length) pbpIdx = 0;
-    document.getElementById('pbp-play').textContent = '⏸ Pause';
-    pbpTimer = setInterval(() => { pbpIdx++; renderPbp(); }, 1500);
-  });
-  document.getElementById('pbp-step').addEventListener('click', () => { stopPbp(); if (pbpIdx < pbp.sampled.drives.length) pbpIdx++; renderPbp(); });
-  document.getElementById('pbp-reset').addEventListener('click', () => { stopPbp(); pbpIdx = 0; renderPbp(); });
-}
-
-async function loadPbp() {
-  try {
-    const { res, data } = await api(`/api/sims/${encodeURIComponent(id)}/playbyplay`);
-    if (!res.ok || !data.sampled || !data.event) throw new Error('simulation_unavailable');
-    pbp = data;
-    const sec = document.getElementById('pbp-section');
-    sec.innerHTML = `<h2 class="sec-title" style="font-size:24px;margin-top:0">Watch a simulation</h2>
+async function loadPbp(){
+  try{
+    const {res,data}=await api('/api/sims/'+encodeURIComponent(id)+'/playbyplay');
+    if(!res.ok||!data.event||!Array.isArray(data.sampled?.plays)||!data.sampled.plays.length)throw Error('simulation_unavailable');
+    pbp=data;pbpIdx=0;stopPbp();
+    const sec=document.getElementById('pbp-section');
+    sec.innerHTML=`<h2 class="sec-title" style="font-size:24px;margin-top:0">Watch a simulation</h2>
       <p class="reason">${esc(pbp.note)}</p>
-      <div class="proj-score" id="pbp-score">${esc(pbp.event.away.abbr)} 0 — 0 ${esc(pbp.event.home.abbr)}</div>
-      <div class="wp-track"><i id="pbp-wpbar" style="width:${(pbp.winProbStart * 100).toFixed(1)}%"></i></div>
-      <p class="sim-meta" id="pbp-wp">${esc(pbp.event.home.abbr)} win probability: ${(pbp.winProbStart * 100).toFixed(1)}%</p>
+      <div class="proj-score" id="pbp-score"></div>
+      <div class="wp-track"><i id="pbp-wpbar"></i></div><p class="sim-meta" id="pbp-wp"></p>
       ${fieldMarkup()}
-      <div class="pbp-controls">
-        <button class="btn-gold" id="pbp-play">▶ Play</button>
-        <button class="btn-ghost" id="pbp-step">Step drive →</button>
-        <button class="btn-ghost" id="pbp-reset">Reset</button>
-        <span class="sim-meta">${esc(pbp.sampled.totalDrives)} drives sampled · expected score ${esc(pbp.expected.away)}–${esc(pbp.expected.home)}</span>
-      </div>
-      <div id="pbp-drives"></div>`;
-    wirePbp();
-    renderPbp();
-  } catch (e) {
-    document.getElementById('pbp-section').innerHTML = '<p class="reason">Play-by-play sample unavailable for this game.</p>';
-  }
+      <div class="pbp-controls"><button class="btn-gold" id="pbp-play">▶ Play</button><button class="btn-ghost" id="pbp-step">Step play →</button><button class="btn-ghost" id="pbp-drive-step">Next drive</button><button class="btn-ghost" id="pbp-reset">Reset</button><label class="sim-speed">Speed <select id="pbp-speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label></div>
+      <p class="sim-meta"><span id="pbp-progress"></span> · ${esc(pbp.sampled.totalDrives)} drives · expected score ${esc(pbp.expected.away)}–${esc(pbp.expected.home)}</p><div id="pbp-drives"></div>`;
+    wirePbp();renderPbp();
+  }catch{document.getElementById('pbp-section').innerHTML='<p class="reason">Play-by-play sample unavailable for this game. Refresh to retry.</p>';}
 }
 
 // ------------------------------- main -------------------------------
