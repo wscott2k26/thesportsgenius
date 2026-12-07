@@ -27,8 +27,8 @@ function bar(team, pct) {
 }
 
 function injPanel(title, list) {
-  if (!list) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">Injury report unavailable right now (ESPN feed unreachable). No adjustment was guessed — the sim uses unadjusted ratings.</p></div>`;
-  if (!list.length) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">No players on the ESPN injury report.</p></div>`;
+  if (!list) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">No injury report available for this team and matchup. No adjustment was guessed.</p></div>`;
+  if (!list.length) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">No listed players in the available report.</p></div>`;
   const rows = list.map(i => {
     const off = i.status === 'Out' || i.status === 'Injured Reserve';
     return `<div class="drive-row">
@@ -42,7 +42,7 @@ function injPanel(title, list) {
 function propsTable(props, e) {
   if (!props || !props.available) {
     return `<div class="card"><h2 class="sec-title" style="font-size:24px;margin-top:0">Player props projections</h2>
-    <p class="reason">ESPN does not currently publish usable season lines for this game's key players, so no projections are shown. We would rather show nothing than invent a stat line.</p></div>`;
+    <p class="reason">No usable source statistics were returned for this game's key players, so no projections are shown. We would rather show nothing than invent a stat line.</p></div>`;
   }
   const rows = props.rows.map(r => {
     const lineCell = r.line
@@ -53,7 +53,7 @@ function propsTable(props, e) {
       ? `${esc(r.projectedAdj)} <span class="meta">(model ${esc(r.projected)})</span>`
       : esc(r.projected);
     return `<tr>
-      <td><b>${esc(r.player)}</b> <span class="meta">${esc(r.position)} · ${esc(r.teamAbbr || '')}</span><br><span class="meta">${esc(r.label)} — season ${esc(r.seasonTotal)} in ${esc(r.gamesPlayed)} games (${esc(r.perGame)}/g)</span>${r.outNote ? `<br><span class="meta">${esc(r.outNote)}</span>` : ''}</td>
+      <td><b>${esc(r.player)}</b> <span class="meta">${esc(r.position)} · ${esc(r.teamAbbr || '')} · ${esc(r.source || 'ESPN')}</span><br><span class="meta">${esc(r.label)} — season ${esc(r.seasonTotal)} in ${esc(r.gamesPlayed)} games (${esc(r.perGame)}/g)</span>${r.outNote ? `<br><span class="meta">${esc(r.outNote)}</span>` : ''}</td>
       <td class="num">${projCell}</td>
       <td class="num">${lineCell}</td>
       <td class="num">${probCell}</td>
@@ -61,7 +61,7 @@ function propsTable(props, e) {
     </tr>`;
   }).join('');
   return `<div class="card"><h2 class="sec-title" style="font-size:24px;margin-top:0">Player props projections</h2>
-    <p class="reason">Projection = the player's per-game season rate, scaled by how much the sim expects his offense to score in this matchup. ${props.linesAvailable ? 'Lines are the consensus (most common) line across books via The Odds API. Verdict probabilities are deliberately conservative: they are computed from a projection blended halfway toward the market line (50% model / 50% market — the blended number is the one shown, with the raw model projection beside it), and a prop is a PLAY only if that blended probability still beats the −110 break-even (52.4%) by 3+ points.' : 'No prop lines are connected for this game, so every prop is NO PLAY by rule — a projection without a price is not a pick.'}</p>
+    <p class="sim-meta">${props.alternateStats ? `Alternate data: <a href="https://github.com/nflverse/nflverse-data" rel="noopener">nflverse</a> (CC BY 4.0), recorded season statistics before week ${esc(props.alternateStats.throughWeek+1)}; historical projections only. Current starting status is not verified.` : ""}</p><p class="reason">Projection = the player's per-game season rate, scaled by how much the sim expects his offense to score in this matchup. ${props.linesAvailable ? 'Lines are the consensus (most common) line across books via The Odds API. Verdict probabilities are deliberately conservative: they are computed from a projection blended halfway toward the market line (50% model / 50% market — the blended number is the one shown, with the raw model projection beside it), and a prop is a PLAY only if that blended probability still beats the −110 break-even (52.4%) by 3+ points.' : 'No prop lines are connected for this game, so every prop is NO PLAY by rule — a projection without a price is not a pick.'}</p>
     <table class="bet-table"><thead><tr><th>Player</th><th>Projection</th><th>Market line</th><th>Sim probability</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -187,10 +187,11 @@ async function load() {
 
     <div style="margin-top:16px">${propsTable(d.props, e)}</div>
 
-    <h2 class="sec-title" style="margin-top:26px">Injury report <span class="meta" style="font-family:var(--sans);font-size:13px">— ESPN, ${d.injuries && d.injuries.available ? 'updated ' + esc(String(d.injuries.fetchedAt || '').slice(0, 16).replace('T', ' ')) + ' UTC' : 'unavailable'}</span></h2>
+    <h2 class="sec-title" style="margin-top:26px">Injury report <span class="meta" style="font-family:var(--sans);font-size:13px">— ${esc(d.injuries?.source || 'ESPN')}, ${d.injuries && d.injuries.available ? 'updated ' + esc(String(d.injuries.reportUpdatedAt || d.injuries.fetchedAt || '').slice(0, 16).replace('T', ' ')) + ' UTC' : 'unavailable'}</span></h2>
+    ${d.injuries?.displayOnly ? `<p class="sim-meta">Alternate <a href="https://github.com/nflverse/nflverse-data" rel="noopener">nflverse</a> report for week ${esc(d.injuries.week)} (CC BY 4.0). Historical report snapshot; not a real-time status guarantee. Display only — no automatic model adjustment.</p>` : ''}
     <div class="grid">
-      ${injPanel(e.away.name, d.injuries && d.injuries.available ? d.injuries.away : null)}
-      ${injPanel(e.home.name, d.injuries && d.injuries.available ? d.injuries.home : null)}
+      ${injPanel(e.away.name, d.injuries && d.injuries.available && d.injuries.reported?.away !== false ? d.injuries.away : null)}
+      ${injPanel(e.home.name, d.injuries && d.injuries.available && d.injuries.reported?.home !== false ? d.injuries.home : null)}
     </div>
 
     <div class="card" style="margin-top:16px">

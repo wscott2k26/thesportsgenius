@@ -8,6 +8,7 @@ import { simulateMatchup, sampleGame, expectedPoints, winProbHome } from './engi
 import { getRatings, getRatingsWithBudget, getSnapshotRatings, getInjuries, getTeamIdMap, injuryAdjustment } from './ratings.js';
 import { getTeamPlayers, projectTeamProps, getPropLines, attachPropLines } from './props.js';
 import { warmState } from './warmstate.js';
+import { getAlternateGameData } from './nflverse.js';
 
 const UA = { 'User-Agent': 'SportsGenius/1.0' };
 const SIM_TTL = 30 * 60_000;         // per-game sim results
@@ -250,7 +251,10 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
 
   // Props: scale each player's season rate by how much the sim expects
   // his team to score vs its season average (opponent + injuries inside).
-  let props = null;
+  let props = null, alternate = null;
+  if (withProps && (injuriesError || !homePlayers || !awayPlayers)) {
+    alternate = await getAlternateGameData(event,{fetchFn}).catch(()=>null);
+  }
   if (withProps) {
     // Scale = this matchup's expected points for the team / the points it
     // would expect against a league-average defense (same ratings, same
@@ -259,10 +263,14 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
     const awayBase = expectedPoints(adjAway.offPpg, ratings.leaguePpg, ratings.leaguePpg, false);
     const hScale = homeBase ? expHome / homeBase : 1;
     const aScale = awayBase ? expAway / awayBase : 1;
-    let homeRows = projectTeamProps(homePlayers, hScale, homeInj || []);
-    let awayRows = projectTeamProps(awayPlayers, aScale, awayInj || []);
+    const hAlt = !homePlayers && alternate?.players?.home;
+    const aAlt = !awayPlayers && alternate?.players?.away;
+    let homeRows = projectTeamProps(homePlayers || hAlt, hScale, hAlt ? alternate?.injuries?.home || [] : homeInj || []);
+    let awayRows = projectTeamProps(awayPlayers || aAlt, aScale, aAlt ? alternate?.injuries?.away || [] : awayInj || []);
+    for (const row of homeRows) row.source = hAlt ? 'nflverse' : 'ESPN';
+    for (const row of awayRows) row.source = aAlt ? 'nflverse' : 'ESPN';
     let lines = { available: false, lines: new Map() };
-    if (process.env.SIM_PROP_LINES_ENABLED === 'true' && market.oddsEvent && market.oddsEvent.id) {
+    if (!hAlt && !aAlt && process.env.SIM_PROP_LINES_ENABLED === 'true' && market.oddsEvent && market.oddsEvent.id) {
       lines = await getPropLines(market.oddsEvent.id, { fetchFn }).catch(() => lines);
     }
     if (lines.available) {
@@ -278,6 +286,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
       available: !!(homeRows.length || awayRows.length),
       linesAvailable: !!lines.available,
       rows: [...awayRows, ...homeRows],
+      alternateStats: hAlt || aAlt ? { source:'nflverse', fetchedAt:alternate.players.fetchedAt, publishedAt:alternate.players.publishedAt, throughWeek:alternate.week-1 } : null,
       error: playersError,
       // True only when this payload was served during warm-up before
       // player data landed — rows are absent because the fetch is still
@@ -311,7 +320,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
       fetchedAt: market.fetchedAt || null,
     },
     injuries: injuriesError
-      ? { available: false, error: injuriesError }
+      ? (alternate?.injuries ? { available:true, source:'nflverse', home:alternate.injuries.home, away:alternate.injuries.away, reported:alternate.injuries.reported, week:alternate.week, fetchedAt:alternate.injuries.fetchedAt, publishedAt:alternate.injuries.publishedAt, reportUpdatedAt:alternate.injuries.latest, displayOnly:true } : { available: false, error: injuriesError })
       : { available: true, home: homeInj || [], away: awayInj || [], fetchedAt: injuries.fetchedAt,
           adjustments: { home: homeAdj, away: awayAdj } },
     props,
