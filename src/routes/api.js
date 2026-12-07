@@ -8,6 +8,7 @@ import { getPicks, trackRecord, DISCLAIMER } from '../picks.js';
 import { handleChat, FREE_CHATS_PER_DAY } from '../chat.js';
 import { getOdds, oddsAvailable, findOddsForPick, bestMoneyline, matchAffiliate, profitFor, getEventProps } from '../providers/odds.js';
 import { getMovements, getLineHistory, movementSummary } from '../providers/movement.js';
+import { getCollegeScoreFallback } from '../providers/college-score-fallback.js';
 import { getSplits, splitsAvailable, SPLITS_UNAVAILABLE_NOTE } from '../providers/splits.js';
 import { isAdmin } from './auth.js';
 import { listOwnerAttested, addOwnerAttested } from '../attested-records.js';
@@ -108,6 +109,10 @@ router.get('/scores', async (req, res) => {
     await Promise.all(keys.map(async (lg) => {
       try { out[lg] = await getScoreboard(lg); }
       catch (e) { out[lg] = { events: [], error: String(e.message || e) }; }
+      if (league === 'ncaaf' && lg === 'ncaaf' && req.query.scoreFallback === '1' && out[lg].error && !out[lg].events?.length) {
+        const fallback = await getCollegeScoreFallback();
+        if (fallback) out[lg] = fallback;
+      }
     }));
     res.json({ leagues: out, fetchedAt: new Date().toISOString() });
   } catch (e) { res.status(502).json({ error: 'upstream unavailable' }); }
