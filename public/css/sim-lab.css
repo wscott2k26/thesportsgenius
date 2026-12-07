@@ -28,3 +28,18 @@
 .inj-status { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
 .inj-status.out { background: rgba(255,138,138,0.13); color: #ff8a8a; border: 1px solid rgba(255,138,138,0.4); }
 .inj-status.q { background: rgba(255,211,121,0.12); color: #ffd479; border: 1px solid rgba(255,211,121,0.4); }
+
+/* Broadcast-style drive visualization */
+.sim-field-shell{margin:18px 0 12px;border:1px solid var(--glass-brd);border-radius:16px;overflow:hidden;background:#101a21;box-shadow:0 8px 24px #0005}
+.sim-field-head,.sim-field-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;font-size:12px;color:#e9dfc7;flex-wrap:wrap}
+.sim-field-head{font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.sim-field-graphic{position:relative;overflow:hidden;margin:0 8px;border-radius:7px;aspect-ratio:100/48}
+.sim-field-graphic svg{display:block;width:100%;height:100%}
+.field-number{font:700 2.2px system-ui;fill:#fff;text-anchor:middle;opacity:.85}.field-endzone{font:800 4px system-ui;fill:#fff;text-anchor:middle;dominant-baseline:middle;letter-spacing:.3px}
+.field-ball{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:clamp(19px,4vw,34px);filter:drop-shadow(0 2px 3px #0009);z-index:1}
+.field-ball.drive-right{animation:field-right 1.05s ease-out both}.field-ball.drive-left{animation:field-left 1.05s ease-out both}.field-ball.field-scoring{filter:drop-shadow(0 0 8px #f6cf6a)}
+@keyframes field-right{from{left:23%}to{left:76%}}@keyframes field-left{from{left:76%}to{left:23%}}
+.field-result{position:absolute;bottom:5%;left:50%;transform:translateX(-50%);max-width:85%;padding:5px 12px;background:#111b23e8;border:1px solid #e9c67480;border-radius:100px;font-size:clamp(10px,2.5vw,14px);font-weight:800;white-space:nowrap;color:#fff;z-index:2}
+#pbp-drives{max-height:300px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}.sim-field-foot{font-size:11px}.pbp-controls button{min-height:44px}
+@media(max-width:480px){.drive-row{gap:5px;flex-wrap:wrap}.drive-row .dt{min-width:120px}.drive-row .dw{font-size:10px}.sim-field-foot{font-size:10px}.proj-score{font-size:24px}}
+@media(prefers-reduced-motion:reduce){.field-ball.drive-right,.field-ball.drive-left{animation:none}.field-ball.drive-right{left:76%}.field-ball.drive-left{left:23%}}

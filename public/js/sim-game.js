@@ -1,4 +1,5 @@
 import { api, esc, fmtTime } from './app.js';
+import { fieldMarkup, updateField } from './sim-field.js';
 
 const root = document.getElementById('game-root');
 const id = new URLSearchParams(location.search).get('id');
@@ -77,6 +78,7 @@ function renderPbp() {
   const last = shown[shown.length - 1];
   const hs = last ? last.homeScore : 0, as = last ? last.awayScore : 0;
   const wp = last ? last.wpHome : pbp.winProbStart;
+  updateField(document, last, pbp.event, pbpIdx >= drives.length, drives.length);
   scoreEl.textContent = `${pbp.event.away.abbr} ${as} — ${hs} ${pbp.event.home.abbr}`;
   wpEl.textContent = `${pbp.event.home.abbr} win probability: ${(wp * 100).toFixed(1)}%`;
   wpBar.style.width = `${(wp * 100).toFixed(1)}%`;
@@ -91,8 +93,8 @@ function renderPbp() {
     box.innerHTML += `<p class="reason" style="margin-top:10px"><b>Final (sampled): ${esc(pbp.event.away.abbr)} ${pbp.sampled.finalAway} — ${pbp.sampled.finalHome} ${esc(pbp.event.home.abbr)}</b>${pbp.sampled.overtime ? ' (OT)' : ''}. One plausible world out of the 10,000 — the aggregate probabilities above are the product, not this single game.</p>`;
     stopPbp();
   }
-  const cur = box.querySelector('.drive-row.current');
-  if (cur) cur.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  // Keep the field in view on mobile; scroll only the drive log.
+  box.scrollTop = box.scrollHeight;
 }
 function stopPbp() {
   if (pbpTimer) { clearInterval(pbpTimer); pbpTimer = null; }
@@ -104,7 +106,7 @@ function wirePbp() {
     if (pbpTimer) { stopPbp(); return; }
     if (pbpIdx >= pbp.sampled.drives.length) pbpIdx = 0;
     document.getElementById('pbp-play').textContent = '⏸ Pause';
-    pbpTimer = setInterval(() => { pbpIdx++; renderPbp(); }, 900);
+    pbpTimer = setInterval(() => { pbpIdx++; renderPbp(); }, 1500);
   });
   document.getElementById('pbp-step').addEventListener('click', () => { stopPbp(); if (pbpIdx < pbp.sampled.drives.length) pbpIdx++; renderPbp(); });
   document.getElementById('pbp-reset').addEventListener('click', () => { stopPbp(); pbpIdx = 0; renderPbp(); });
@@ -121,6 +123,7 @@ async function loadPbp() {
       <div class="proj-score" id="pbp-score">${esc(pbp.event.away.abbr)} 0 — 0 ${esc(pbp.event.home.abbr)}</div>
       <div class="wp-track"><i id="pbp-wpbar" style="width:${(pbp.winProbStart * 100).toFixed(1)}%"></i></div>
       <p class="sim-meta" id="pbp-wp">${esc(pbp.event.home.abbr)} win probability: ${(pbp.winProbStart * 100).toFixed(1)}%</p>
+      ${fieldMarkup()}
       <div class="pbp-controls">
         <button class="btn-gold" id="pbp-play">▶ Play</button>
         <button class="btn-ghost" id="pbp-step">Step drive →</button>
@@ -167,6 +170,8 @@ async function load() {
       ${adjNote('away')}${adjNote('home')}
     </div>
 
+    <div class="card" style="margin-top:16px" id="pbp-section"><p class="reason">Loading the sampled game…</p></div>
+
     <div class="card" style="margin-top:16px">
       <h2 class="sec-title" style="font-size:24px;margin-top:0">Sim vs the market</h2>
       ${m.available ? `<p class="reason">Consensus across ${esc(m.books)} books (median line). Moneyline: ${esc(e.away.abbr)} ${fmtML(m.moneyline ? m.moneyline.away : null)} · ${esc(e.home.abbr)} ${fmtML(m.moneyline ? m.moneyline.home : null)}${s.marketImpliedHomeWp != null ? ` — the market prices ${esc(e.home.abbr)} at ${s.marketImpliedHomeWp}% to win; the sim says ${s.pHomeWin}% (edge ${s.mlEdgeHome >= 0 ? '+' : ''}${s.mlEdgeHome} pts)` : ''}.</p>
@@ -178,7 +183,7 @@ async function load() {
       : `<p class="reason">Current market comparison is unavailable because the required data is missing or stale. The model estimates above remain illustrative, not current betting recommendations.</p>`}
     </div>
 
-    <div class="card" style="margin-top:16px" id="pbp-section"><p class="reason">Loading the sampled game…</p></div>
+
 
     <div style="margin-top:16px">${propsTable(d.props, e)}</div>
 
