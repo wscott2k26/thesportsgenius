@@ -18,7 +18,7 @@ export const LEAGUE_KEYS = Object.keys(LEAGUES);
 export const HOME_EDGE = { nfl: 0.06, nba: 0.05, wnba: 0.05, mlb: 0.03, nhl: 0.04, ncaaf: 0.05, ncaab: 0.05 };
 
 async function getJson(url, fetchFn = fetch) {
-  const res = await fetchFn(url, { headers: UA });
+  const res = await fetchFn(url, { headers: UA, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`espn_http_${res.status}`);
   return res.json();
 }
@@ -92,8 +92,18 @@ function normVenueFields(venue) {
 export async function fetchScoreboard(leagueKey, { fetchFn = fetch } = {}) {
   const l = LEAGUES[leagueKey];
   if (!l) throw new Error('unknown_league');
-  const d = await getJson(`${BASE}/${l.sport}/${l.league}/scoreboard`, fetchFn);
-  return (d.events || []).map(e => normalizeEvent(e, leagueKey));
+  const url = `${BASE}/${l.sport}/${l.league}/scoreboard`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const d = await getJson(url, fetchFn);
+      if (!Array.isArray(d?.events)) throw new Error('espn_invalid_scoreboard');
+      return d.events.map(e => normalizeEvent(e, leagueKey));
+    } catch (err) {
+      const transient = /espn_http_(408|5[0-9][0-9])$/.test(String(err?.message)) || err?.name === 'TimeoutError' || err instanceof TypeError;
+      if (attempt || !transient) throw err;
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
 }
 
 export function normalizeArticle(a, leagueKey) {
@@ -209,6 +219,7 @@ export async function fetchTeams(leagueKey, { fetchFn = fetch } = {}) {
 // scoreboards 60s, standings 10min, teams 24h. On upstream failure serve stale
 // and mark the payload `delayed: true` so the UI shows it.
 const cache = new Map();
+const scoreboardInflight = new Map();
 const TTL = { scoreboard: 60_000, standings: 10 * 60_000, teams: 24 * 60 * 60_000 };
 
 async function cached(kind, key, ttl, loader) {
@@ -227,10 +238,16 @@ async function cached(kind, key, ttl, loader) {
 }
 
 export async function getScoreboard(leagueKey, opts = {}) {
-  return cached('scoreboard', `sb:${leagueKey}`, TTL.scoreboard, async () => {
+  const key = `sb:${leagueKey}`;
+  if (scoreboardInflight.has(key)) return scoreboardInflight.get(key);
+  const pending = cached('scoreboard', key, TTL.scoreboard, async () => {
     const events = await fetchScoreboard(leagueKey, opts);
     return { events, fetchedAt: new Date().toISOString() };
   });
+  scoreboardInflight.set(key, pending);
+  try { return await pending; } finally {
+    if (scoreboardInflight.get(key) === pending) scoreboardInflight.delete(key);
+  }
 }
 
 export async function getStandings(leagueKey, opts = {}) {

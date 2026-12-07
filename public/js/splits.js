@@ -37,8 +37,8 @@ async function load() {
         <div class="league-tag">STATUS</div>
         <div class="matchup" style="font-size:24px">Splits feed coming soon</div>
         <p class="reason">${esc(data.note || 'Public betting splits are not available yet.')}</p>
-        <p class="reason">What you'll see here when the feed lands: per-game <b>% of bets vs % of handle</b> bars for moneyline, spread, and totals — the same sharp-money view the big sites charge for. We researched every available data source and found no honest free feed, so we're holding this slot open rather than showing you made-up numbers. Fake social proof would poison the one thing this site runs on: trust.</p>
-        <p class="reason" style="font-size:12.5px">Meanwhile, real line movement is already live on the <a href="/alerts" style="color:var(--gold)">Alerts</a> page — that's market truth you can verify at any book.</p>
+        <p class="reason">Betting percentages and handle data will appear only when a verified feed is available. No estimated or simulated splits are shown here.</p>
+        <p class="reason" style="font-size:12.5px">Market data availability is shown separately on the <a href="/alerts" style="color:var(--gold)">Alerts</a> page.</p>
       </div>`;
       return;
     }
