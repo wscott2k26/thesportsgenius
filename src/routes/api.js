@@ -7,7 +7,7 @@ import { getScoreboard, fetchHistoricalScoreboard, getStandings, getTeams, fetch
 import { getPicks, trackRecord, DISCLAIMER } from '../picks.js';
 import { handleChat, FREE_CHATS_PER_DAY } from '../chat.js';
 import { getOdds, oddsAvailable, findOddsForPick, bestMoneyline, matchAffiliate, profitFor, getEventProps } from '../providers/odds.js';
-import { getMovements, getLineHistory, movementSummary } from '../providers/movement.js';
+import { getMarketCoverage, getMovements, getLineHistory, movementSummary } from '../providers/movement.js';
 import { getCollegeScoreFallback } from '../providers/college-score-fallback.js';
 import { getSplits, splitsAvailable, SPLITS_UNAVAILABLE_NOTE } from '../providers/splits.js';
 import { isAdmin } from './auth.js';
@@ -309,7 +309,8 @@ router.get('/splits', async (req, res) => {
   const league = String(req.query.league || '').toLowerCase();
   if (league && !LEAGUES[league]) return res.status(400).json({ error: 'unknown league' });
   const out = await getSplits(league || undefined);
-  res.json({ ...out, disclaimer: DISCLAIMER });
+  const marketCoverage = getMarketCoverage(league || undefined);
+  res.json({ ...out, marketCoverage, coverageSource: 'stored_odds_snapshots', coverageDays: 7, disclaimer: DISCLAIMER });
 });
 
 // ---- alert center ----
