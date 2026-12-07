@@ -99,7 +99,7 @@ export async function fetchScoreboard(leagueKey, { fetchFn = fetch } = {}) {
       if (!Array.isArray(d?.events)) throw new Error('espn_invalid_scoreboard');
       return d.events.map(e => normalizeEvent(e, leagueKey));
     } catch (err) {
-      const transient = /espn_http_(408|5\\d\\d)$/.test(String(err?.message)) || err?.name === 'TimeoutError' || err instanceof TypeError;
+      const transient = /espn_http_(408|5[0-9][0-9])$/.test(String(err?.message)) || err?.name === 'TimeoutError' || err instanceof TypeError;
       if (attempt || !transient) throw err;
       await new Promise(resolve => setTimeout(resolve, 300));
     }
