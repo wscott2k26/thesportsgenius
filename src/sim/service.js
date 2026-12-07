@@ -8,6 +8,7 @@ import { simulateMatchup, sampleGame, expectedPoints, winProbHome } from './engi
 import { getRatings, getRatingsWithBudget, getSnapshotRatings, getInjuries, getTeamIdMap, injuryAdjustment } from './ratings.js';
 import { getTeamPlayers, projectTeamProps, getPropLines, attachPropLines } from './props.js';
 import { warmState } from './warmstate.js';
+import { expandSampledGame } from './play-sequence.js';
 import { getAlternateGameData } from './nflverse.js';
 
 const UA = { 'User-Agent': 'SportsGenius/1.0' };
@@ -434,8 +435,8 @@ export async function getPlayByPlay(eventId, { fetchFn = fetch } = {}) {
     event: full.event,
     expected: { home: +expHome.toFixed(1), away: +expAway.toFixed(1) },
     winProbStart: +winProbHome(0, expHome, expAway, sampled.totalDrives, sampled.totalDrives).toFixed(4),
-    sampled,
-    note: 'One sampled game from the same drive model that produced the 10,000-sim results — a plausible world, not a prediction of the actual play sequence.',
+    sampled: { ...sampled, plays: expandSampledGame(sampled, full.seed), playbackVersion: 2 },
+    note: 'One hypothetical game: generated play sequences are conditioned on the sampled drive outcomes. Yardage, downs and play descriptions are illustrative, not live tracking or predictions of actual plays.',
   };
 }
 
