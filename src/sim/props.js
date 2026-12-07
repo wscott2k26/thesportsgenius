@@ -63,7 +63,7 @@ export function currentSeasonYear(date = new Date()) {
 }
 
 async function getJson(url, fetchFn = fetch) {
-  const res = await fetchFn(url, { headers: UA });
+  const res = await fetchFn(url, { headers: UA, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`espn_http_${res.status}`);
   return res.json();
 }
@@ -308,7 +308,7 @@ export async function getPropLines(oddsEventId, { fetchFn = fetch } = {}) {
   const url = `https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/${encodeURIComponent(oddsEventId)}/odds/` +
     `?apiKey=${process.env.ODDS_API_KEY}&regions=us&markets=${PROP_LINE_MARKETS.join(',')}&oddsFormat=american`;
   try {
-    const res = await fetchFn(url);
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`props_http_${res.status}`);
     const json = await res.json();
     const data = { available: true, lines: normalizePropLines(json), fetchedAt: new Date().toISOString() };

@@ -154,7 +154,7 @@ async function load() {
     root.innerHTML = `
     <section class="hero" style="padding:26px 0 6px">
       <h1 class="display" style="font-size:clamp(30px,5vw,52px)">${esc(e.away.name)} at ${esc(e.home.name)}</h1>
-      <p class="sub">${esc(fmtTime(e.date))}${e.week ? ` · Week ${esc(e.week)}` : ''}${e.venue ? ` · ${esc(e.venue)}` : ''}${e.broadcasts && e.broadcasts.length ? ` · ${esc(e.broadcasts.join(', '))}` : ''}</p>
+      <p class="sub">${esc(fmtTime(e.date))}${e.week ? ` · Week ${esc(e.week)}` : ''}${e.venue ? ` · ${esc(e.venue)}` : ''}${e.broadcasts && e.broadcasts.length ? ` · ${esc(e.broadcasts.join(', '))}` : ''}${e.source === 'odds_api_schedule' ? ' · Alternate schedule snapshot' : ''}</p>
     </section>
 
     <div class="card">
@@ -175,7 +175,7 @@ async function load() {
         <tr><td>Total</td><td class="num">${m.total != null ? m.total : '—'}</td><td class="num">${s.pOver != null ? `Over ${s.pOver}% · Under ${s.pUnder}%` : '—'}</td><td class="num">${s.totalEdgeBest != null ? `${s.totalEdgeBest >= 0 ? '+' : ''}${s.totalEdgeBest} pts` : '—'}</td><td>${verdictPill(s.totalPlay, m.total == null ? 'NO PLAY — no line' : 'NO PLAY')}</td></tr>
       </tbody></table>
       <p class="reason">A PLAY needs the sim's probability to beat the −110 break-even (52.38%) by at least 3 points. Anything less is priced in — NO PLAY, and the ledger never counts it.</p>`
-      : `<p class="reason">Live odds are not connected for this build, so there is no market price to beat — every verdict here is <b>NO PLAY</b> by rule. The probabilities above are still the sim's honest read.</p>`}
+      : `<p class="reason">Current market comparison is unavailable because the required data is missing or stale. The model estimates above remain illustrative, not current betting recommendations.</p>`}
     </div>
 
     <div class="card" style="margin-top:16px" id="pbp-section"><p class="reason">Loading the sampled game…</p></div>

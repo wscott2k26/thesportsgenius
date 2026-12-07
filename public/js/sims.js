@@ -26,7 +26,7 @@ function card(g) {
   return `<div class="card">
     <div class="row" style="justify-content:space-between">
       <span class="chip">NFL</span>
-      <span class="meta">${esc(fmtTime(e.date))}${e.week ? ` · Week ${esc(e.week)}` : ''}</span>
+      <span class="meta">${esc(fmtTime(e.date))}${e.week ? ` · Week ${esc(e.week)}` : ''}${e.source === 'odds_api_schedule' ? ' · Alternate schedule' : ''}</span>
     </div>
     <h3 style="margin:12px 0 2px">${esc(e.away.name)} at ${esc(e.home.name)}</h3>
     ${s ? `
@@ -58,7 +58,7 @@ async function load() {
     if (!res.ok || !Array.isArray(d.games)) throw new Error('sim_list_unavailable');
     const rm = d.ratingsMeta;
     meta.innerHTML = rm
-      ? `Ratings: <b>${esc(rm.source === 'espn-live' ? 'ESPN live standings' : 'ESPN snapshot (live feed unreachable)')}</b> · fetched ${esc(String(rm.fetchedAt || '').slice(0, 16).replace('T', ' '))} UTC · ${esc(rm.teamsCount)} teams${rm.stale ? ' · <b>STALE</b>' : ''} · Odds: <b>${d.oddsAvailable ? 'live (The Odds API)' : 'not connected — verdicts are NO PLAY by rule'}</b>`
+      ? `Ratings: <b>${esc(rm.source === 'espn-live' ? 'ESPN live standings' : 'ESPN snapshot (live feed unreachable)')}</b> · fetched ${esc(String(rm.fetchedAt || '').slice(0, 16).replace('T', ' '))} UTC · ${esc(rm.teamsCount)} teams${rm.stale ? ' · <b>STALE</b>' : ''} · Odds: <b>${d.oddsAvailable ? 'recent market snapshot (The Odds API)' : 'market comparison unavailable — stale or missing inputs'}</b>`
       : 'Ratings unavailable.';
     grid.innerHTML = d.games.length ? d.games.map(card).join('') : '<div class="card"><p class="reason">No upcoming NFL games right now. The lab wakes up when the next slate posts.</p></div>';
   } catch (e) {

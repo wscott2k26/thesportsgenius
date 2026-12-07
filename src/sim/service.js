@@ -5,7 +5,7 @@
 import { getScoreboard, normalizeEvent } from '../providers/espn.js';
 import { getOdds, oddsAvailable, findOddsForPick } from '../providers/odds.js';
 import { simulateMatchup, sampleGame, expectedPoints, winProbHome } from './engine.js';
-import { getRatings, getRatingsWithBudget, getInjuries, getTeamIdMap, injuryAdjustment } from './ratings.js';
+import { getRatings, getRatingsWithBudget, getSnapshotRatings, getInjuries, getTeamIdMap, injuryAdjustment } from './ratings.js';
 import { getTeamPlayers, projectTeamProps, getPropLines, attachPropLines } from './props.js';
 import { warmState } from './warmstate.js';
 
@@ -32,6 +32,32 @@ async function ratingsForRequest(fetchFn, patient) {
 
 const simCache = new Map(); // eventId -> { at, data }
 let scheduleCache = null;   // { at, events }
+let scheduleInflight = null;
+let oddsInflight = null;
+const MAX_MARKET_AGE = 15 * 60_000;
+
+async function sharedOdds(fetchFn) {
+  if (oddsInflight) return oddsInflight;
+  const pending = getOdds('nfl', { fetchFn });
+  oddsInflight = pending;
+  try { return await pending; }
+  finally { if (oddsInflight === pending) oddsInflight = null; }
+}
+
+// Provider IDs remain in the simulation namespace; never pass them to ESPN.
+export function normalizeAlternateSchedule(data, ratings, now = Date.now()) {
+  const norm = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const names = new Map(Object.values(ratings.teams || {}).map(t => [norm(t.name), t]));
+  const team = t => ({ abbr: t.abbr, name: t.name, record: [t.wins,t.losses,t.ties || 0].join('-'), logo: '', color: '' });
+  return (data.events || []).flatMap(e => {
+    const h = names.get(norm(e.homeTeam)), a = names.get(norm(e.awayTeam));
+    const when = Date.parse(e.commence);
+    if (!e.id || !h || !a || h.abbr === a.abbr || !Number.isFinite(when) || when <= now) return [];
+    return [{ id: 'odds-' + e.id, league: 'nfl', source: 'odds_api_schedule', scheduleFetchedAt: data.fetchedAt || null,
+      date: e.commence, name: a.name + ' at ' + h.name, home: team(h), away: team(a),
+      status: { state: 'pre' }, broadcasts: [] }];
+  });
+}
 
 function seedFor(eventId) {
   let h = 2166136261;
@@ -46,38 +72,54 @@ function seedFor(eventId) {
 export async function getUpcomingGames({ fetchFn = fetch } = {}) {
   const now = Date.now();
   if (scheduleCache && now - scheduleCache.at < SCHEDULE_TTL) return scheduleCache.events;
-  const { events } = await getScoreboard('nfl');
-  const all = new Map(events.map(e => [e.id, e]));
-  const weeks = events.map(e => e.week).filter(Boolean);
-  const seasonTypes = events.map(e => e.seasonType).filter(Boolean);
-  if (weeks.length) {
-    const nextWeek = Math.max(...weeks) + 1;
-    const seasonType = seasonTypes[0] || 2;
-    try {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=${seasonType}&week=${nextWeek}`;
-      const res = await fetchFn(url, { headers: UA });
-      if (res.ok) {
-        const d = await res.json();
-        for (const e of d.events || []) {
-          const n = normalizeEvent(e, 'nfl');
-          if (!all.has(n.id)) all.set(n.id, n);
+  if (scheduleInflight) return scheduleInflight;
+  const pending = (async () => {
+    let espn = null;
+    try { espn = await getScoreboard('nfl', { fetchFn }); } catch {}
+    const events = espn?.events || [];
+    const all = new Map(events.map(e => [e.id, {...e, source: 'espn'}]));
+    const weeks = events.map(e => e.week).filter(Boolean);
+    if (espn && !espn.delayed && weeks.length) {
+      const nextWeek = Math.max(...weeks) + 1;
+      const seasonType = events.find(e => e.seasonType)?.seasonType || 2;
+      try {
+        const url = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=' + seasonType + '&week=' + nextWeek;
+        const res = await fetchFn(url, { headers: UA, signal: AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const d = await res.json();
+          for (const e of d.events || []) {
+            const n = normalizeEvent(e, 'nfl');
+            if (!all.has(n.id)) all.set(n.id, {...n, source: 'espn'});
+          }
         }
+      } catch {}
+    }
+    let upcoming = [...all.values()].filter(e => e.status?.state === 'pre' && Date.parse(e.date) > now);
+    if (!upcoming.length && oddsAvailable()) {
+      const odds = await sharedOdds(fetchFn).catch(() => null);
+      if (odds?.available && !odds.error && Array.isArray(odds.events)) {
+        upcoming = normalizeAlternateSchedule(odds, getSnapshotRatings(), now);
+      } else if (!espn || espn.delayed) {
+        throw new Error('schedule_unavailable');
       }
-    } catch { /* next week is a bonus; current week still lists fine */ }
-  }
-  const upcoming = [...all.values()]
-    .filter(e => e.status && e.status.state === 'pre')
-    .sort((a, b) => new Date(a.date) - new Date(b.date));
-  scheduleCache = { at: now, events: upcoming };
-  return upcoming;
+    } else if (!upcoming.length && (!espn || espn.delayed)) {
+      throw new Error('schedule_unavailable');
+    }
+    upcoming.sort((a, b) => new Date(a.date) - new Date(b.date));
+    scheduleCache = { at: Date.now(), events: upcoming };
+    return upcoming;
+  })();
+  scheduleInflight = pending;
+  try { return await pending; }
+  finally { if (scheduleInflight === pending) scheduleInflight = null; }
 }
 
 async function findEvent(eventId, fetchFn) {
   const upcoming = await getUpcomingGames({ fetchFn }).catch(() => []);
   const hit = upcoming.find(e => e.id === String(eventId));
   if (hit) return hit;
-  // Fall back to the raw current scoreboard (covers in-progress/final too).
-  const { events } = await getScoreboard('nfl');
+  if (String(eventId).startsWith('odds-')) return null;
+  const { events } = await getScoreboard('nfl', { fetchFn }).catch(() => ({events:[]}));
   return events.find(e => e.id === String(eventId)) || null;
 }
 
@@ -108,15 +150,22 @@ function consensusLine(oddsEvent) {
   };
 }
 
-async function marketFor(event, fetchFn) {
+async function marketFor(event, fetchFn, ratingsStale = false) {
   if (!oddsAvailable()) return { available: false, oddsEvent: null, line: consensusLine(null) };
   try {
-    const oddsData = await getOdds('nfl', { fetchFn });
-    const oddsEvent = findOddsForPick(oddsData,
-      `${event.home.abbr} ${event.home.name}`, `${event.away.abbr} ${event.away.name}`);
-    return { available: true, oddsEvent, line: consensusLine(oddsEvent), fetchedAt: oddsData.fetchedAt || null };
+    const oddsData = await sharedOdds(fetchFn);
+    const fetchedAt = oddsData.fetchedAt || null;
+    const age = Date.now() - Date.parse(fetchedAt);
+    if (ratingsStale || oddsData.error || oddsData.stale || !Number.isFinite(age) || age < 0 || age > MAX_MARKET_AGE) {
+      return { available: false, oddsEvent: null, line: consensusLine(null), fetchedAt };
+    }
+    let oddsEvent = event.source === 'odds_api_schedule'
+      ? (oddsData.events || []).find(e => 'odds-' + e.id === event.id)
+      : findOddsForPick(oddsData, event.home.abbr + ' ' + event.home.name, event.away.abbr + ' ' + event.away.name);
+    if (oddsEvent && Math.abs(Date.parse(oddsEvent.commence) - Date.parse(event.date)) > 86400000) oddsEvent = null;
+    return { available: !!oddsEvent, oddsEvent, line: consensusLine(oddsEvent), fetchedAt };
   } catch {
-    return { available: true, oddsEvent: null, line: consensusLine(null) };
+    return { available: false, oddsEvent: null, line: consensusLine(null) };
   }
 }
 
@@ -129,7 +178,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
   const now = Date.now();
   const cacheKey = `${eventId}:${withProps ? 'full' : 'basic'}`;
   const c = simCache.get(cacheKey);
-  if (!force && c && now - c.at < SIM_TTL) return c.data;
+  if (!force && c && now - c.at < SIM_TTL && Date.parse(c.data.event?.date) > now && (!c.data.market?.available || now - Date.parse(c.data.market.fetchedAt) <= MAX_MARKET_AGE)) return c.data;
 
   const event = await findEvent(eventId, fetchFn);
   if (!event) return null;
@@ -142,7 +191,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
   }
 
   const [market, idMap] = await Promise.all([
-    marketFor(event, fetchFn),
+    marketFor(event, fetchFn, ratings.stale),
     getTeamIdMap({ fetchFn }).catch(() => null),
   ]);
   const homeId = idMap ? idMap.abbrToId.get((event.home.abbr || '').toUpperCase()) : null;
@@ -213,7 +262,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
     let homeRows = projectTeamProps(homePlayers, hScale, homeInj || []);
     let awayRows = projectTeamProps(awayPlayers, aScale, awayInj || []);
     let lines = { available: false, lines: new Map() };
-    if (market.oddsEvent && market.oddsEvent.id) {
+    if (process.env.SIM_PROP_LINES_ENABLED === 'true' && market.oddsEvent && market.oddsEvent.id) {
       lines = await getPropLines(market.oddsEvent.id, { fetchFn }).catch(() => lines);
     }
     if (lines.available) {
@@ -239,7 +288,7 @@ export async function getGameSim(eventId, { fetchFn = fetch, withProps = true, p
 
   const data = {
     event: {
-      id: event.id, date: event.date, name: event.name, week: event.week,
+      id: event.id, date: event.date, name: event.name, week: event.week, source: event.source || 'espn', scheduleFetchedAt: event.scheduleFetchedAt || null,
       venue: event.venue, venueCity: event.venueCity, venueState: event.venueState,
       broadcasts: event.broadcasts, status: event.status,
       home: { abbr: event.home.abbr, name: event.home.name, record: event.home.record, logo: event.home.logo, color: event.home.color },
@@ -346,7 +395,7 @@ export async function getSimList({ fetchFn = fetch, patient = false, force = fal
   return {
     games,
     ratingsMeta: ratings ? ratingsMeta(ratings) : null,
-    oddsAvailable: oddsAvailable(),
+    oddsAvailable: games.some(g => g?.market?.available),
     warming: warmState.warming,
     generatedAt: new Date().toISOString(),
   };
@@ -354,7 +403,7 @@ export async function getSimList({ fetchFn = fetch, patient = false, force = fal
 
 function slimEvent(ev) {
   return {
-    id: ev.id, date: ev.date, name: ev.name, week: ev.week, status: ev.status,
+    id: ev.id, date: ev.date, name: ev.name, week: ev.week, status: ev.status, source: ev.source || 'espn', scheduleFetchedAt: ev.scheduleFetchedAt || null,
     home: { abbr: ev.home.abbr, name: ev.home.name, record: ev.home.record, logo: ev.home.logo },
     away: { abbr: ev.away.abbr, name: ev.away.name, record: ev.away.record, logo: ev.away.logo },
   };

@@ -36,7 +36,7 @@ let injuriesInflight = null;
 let teamIdInflight = null;
 
 async function getJson(url, fetchFn = fetch) {
-  const res = await fetchFn(url, { headers: UA });
+  const res = await fetchFn(url, { headers: UA, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`espn_http_${res.status}`);
   return res.json();
 }
