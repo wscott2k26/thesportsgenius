@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { router as authRouter, authMiddleware } from './routes/auth.js';
 import { router as apiRouter } from './routes/api.js';
+import { router as simsRouter } from './routes/sims.js';
 import { billingRouter,stripeWebhookRouter } from './billing.js';
 import { pushRouter } from './push.js';
 import {growthRouter,growthApiRouter} from './growth.js';
@@ -29,6 +30,7 @@ app.use(createEyesTelemetryMiddleware());
 app.use('/api',billingRouter);
 
 app.use('/api/auth', authRouter);
+app.use('/api', simsRouter);
 app.use('/api', apiRouter);
 app.use('/api', pushRouter);
 app.use('/api',growthApiRouter);
@@ -42,7 +44,7 @@ const pub = path.join(process.cwd(), 'public');
 app.use(express.static(pub, { extensions: ['html'] }));
 
 // SPA-ish fallbacks for pretty page URLs
-for (const p of ['/scores', '/chat', '/teams', '/admin', '/offers', '/parlay', '/tracker', '/alerts', '/splits', '/history', '/photo-credits', '/game', '/josie']) {
+for (const p of ['/scores', '/chat', '/teams', '/admin', '/offers', '/parlay', '/tracker', '/alerts', '/splits', '/history', '/photo-credits', '/game', '/josie', '/sims', '/sim-game']) {
   app.get(p, (req, res) => res.sendFile(path.join(pub, `${p.slice(1)}.html`)));
 }
 

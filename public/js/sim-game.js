@@ -1,0 +1,202 @@
+import { api, esc, fmtTime } from './app.js';
+
+const root = document.getElementById('game-root');
+const id = new URLSearchParams(location.search).get('id');
+
+const fmtML = (v) => v == null ? '—' : (v > 0 ? `+${v}` : `${v}`);
+const fmtSpread = (s, abbr) => s == null ? '—' : (s === 0 ? 'PK' : `${abbr} ${s < 0 ? s : '+' + s}`);
+const ptsClass = (p) => p >= 6 ? 'td' : p === 3 || p === 2 ? 'fg' : 'zero';
+
+function verdictPill(play, noPlayText) {
+  if (play) {
+    const label = play.team
+      ? `${play.team} ${play.line > 0 ? '+' + play.line : play.line}`
+      : (play.line != null ? `${String(play.side).toUpperCase()} ${play.line}` : String(play.side).toUpperCase());
+    return `<span class="verdict-pill play">PLAY — ${esc(label)} · sim ${Number(play.prob).toFixed(1)}%${play.edge != null ? ` · edge ${play.edge >= 0 ? '+' : ''}${Number(play.edge).toFixed(1)} pts` : ''}</span>`;
+  }
+  return `<span class="verdict-pill noplay">${esc(noPlayText || 'NO PLAY')}</span>`;
+}
+
+function bar(team, pct) {
+  return `<div class="sim-bar-row">
+    <span class="sim-bar-label">${team.logo ? `<img src="${esc(team.logo)}" alt="">` : ''}${esc(team.abbr)}</span>
+    <span class="sim-bar"><i style="width:${pct}%;background:${team.color ? '#' + esc(team.color) : 'var(--gold)'}"></i></span>
+    <span class="sim-bar-pct">${pct}%</span>
+  </div>`;
+}
+
+function injPanel(title, list) {
+  if (!list) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">Injury report unavailable right now (ESPN feed unreachable). No adjustment was guessed — the sim uses unadjusted ratings.</p></div>`;
+  if (!list.length) return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3><p class="reason">No players on the ESPN injury report.</p></div>`;
+  const rows = list.map(i => {
+    const off = i.status === 'Out' || i.status === 'Injured Reserve';
+    return `<div class="drive-row">
+      <span class="dt"><b>${esc(i.name)}</b> <span class="meta">${esc(i.position)}${i.injury ? ' · ' + esc(i.injury) : ''}</span></span>
+      <span class="inj-status ${off ? 'out' : 'q'}">${esc(i.status)}</span>
+    </div>`;
+  }).join('');
+  return `<div class="card"><h3 style="margin-top:0">${esc(title)}</h3>${rows}</div>`;
+}
+
+function propsTable(props, e) {
+  if (!props || !props.available) {
+    return `<div class="card"><h2 class="sec-title" style="font-size:24px;margin-top:0">Player props projections</h2>
+    <p class="reason">ESPN does not currently publish usable season lines for this game's key players, so no projections are shown. We would rather show nothing than invent a stat line.</p></div>`;
+  }
+  const rows = props.rows.map(r => {
+    const lineCell = r.line
+      ? `${r.line.point} <span class="meta">(${fmtML(r.line.overPrice)} / ${fmtML(r.line.underPrice)})</span>`
+      : '<span class="meta">no market line</span>';
+    const probCell = r.line ? `O ${r.pOver}% · U ${r.pUnder}%` : '<span class="meta">—</span>';
+    const projCell = (r.projectedAdj != null && r.projectedAdj !== r.projected)
+      ? `${esc(r.projectedAdj)} <span class="meta">(model ${esc(r.projected)})</span>`
+      : esc(r.projected);
+    return `<tr>
+      <td><b>${esc(r.player)}</b> <span class="meta">${esc(r.position)} · ${esc(r.teamAbbr || '')}</span><br><span class="meta">${esc(r.label)} — season ${esc(r.seasonTotal)} in ${esc(r.gamesPlayed)} games (${esc(r.perGame)}/g)</span>${r.outNote ? `<br><span class="meta">${esc(r.outNote)}</span>` : ''}</td>
+      <td class="num">${projCell}</td>
+      <td class="num">${lineCell}</td>
+      <td class="num">${probCell}</td>
+      <td>${verdictPill(r.play, r.noLine ? 'NO PLAY — no line' : 'NO PLAY')}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="card"><h2 class="sec-title" style="font-size:24px;margin-top:0">Player props projections</h2>
+    <p class="reason">Projection = the player's per-game season rate, scaled by how much the sim expects his offense to score in this matchup. ${props.linesAvailable ? 'Lines are the consensus (most common) line across books via The Odds API. Verdict probabilities are deliberately conservative: they are computed from a projection blended halfway toward the market line (50% model / 50% market — the blended number is the one shown, with the raw model projection beside it), and a prop is a PLAY only if that blended probability still beats the −110 break-even (52.4%) by 3+ points.' : 'No prop lines are connected for this game, so every prop is NO PLAY by rule — a projection without a price is not a pick.'}</p>
+    <table class="bet-table"><thead><tr><th>Player</th><th>Projection</th><th>Market line</th><th>Sim probability</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ------------------------- play-by-play viewer -------------------------
+let pbp = null, pbpIdx = 0, pbpTimer = null;
+function renderPbp() {
+  const box = document.getElementById('pbp-drives');
+  const scoreEl = document.getElementById('pbp-score');
+  const wpEl = document.getElementById('pbp-wp');
+  const wpBar = document.getElementById('pbp-wpbar');
+  if (!box || !pbp) return;
+  const { drives, final } = pbp.sampled;
+  const shown = drives.slice(0, pbpIdx);
+  const last = shown[shown.length - 1];
+  const hs = last ? last.homeScore : 0, as = last ? last.awayScore : 0;
+  const wp = last ? last.wpHome : pbp.winProbStart;
+  scoreEl.textContent = `${pbp.event.away.abbr} ${as} — ${hs} ${pbp.event.home.abbr}`;
+  wpEl.textContent = `${pbp.event.home.abbr} win probability: ${(wp * 100).toFixed(1)}%`;
+  wpBar.style.width = `${(wp * 100).toFixed(1)}%`;
+  box.innerHTML = shown.map((d, i) => `<div class="drive-row ${i === shown.length - 1 ? 'current' : ''}">
+      <span class="dn">#${d.n}</span>
+      <span class="dt"><b>${esc(d.team === 'home' ? pbp.event.home.abbr : pbp.event.away.abbr)}</b> — ${esc(d.text)} <span class="meta">Q${d.quarter} ${esc(d.clock)}</span></span>
+      <span class="drive-pts ${ptsClass(d.points)}">+${d.points}</span>
+      <span class="ds">${d.awayScore}–${d.homeScore}</span>
+      <span class="dw">WP ${(d.wpHome * 100).toFixed(0)}%</span>
+    </div>`).join('') || '<p class="reason">Press play or step to watch the sampled game unfold.</p>';
+  if (pbpIdx >= drives.length) {
+    box.innerHTML += `<p class="reason" style="margin-top:10px"><b>Final (sampled): ${esc(pbp.event.away.abbr)} ${pbp.sampled.finalAway} — ${pbp.sampled.finalHome} ${esc(pbp.event.home.abbr)}</b>${pbp.sampled.overtime ? ' (OT)' : ''}. One plausible world out of the 10,000 — the aggregate probabilities above are the product, not this single game.</p>`;
+    stopPbp();
+  }
+  const cur = box.querySelector('.drive-row.current');
+  if (cur) cur.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function stopPbp() {
+  if (pbpTimer) { clearInterval(pbpTimer); pbpTimer = null; }
+  const btn = document.getElementById('pbp-play');
+  if (btn) btn.textContent = '▶ Play';
+}
+function wirePbp() {
+  document.getElementById('pbp-play').addEventListener('click', () => {
+    if (pbpTimer) { stopPbp(); return; }
+    if (pbpIdx >= pbp.sampled.drives.length) pbpIdx = 0;
+    document.getElementById('pbp-play').textContent = '⏸ Pause';
+    pbpTimer = setInterval(() => { pbpIdx++; renderPbp(); }, 900);
+  });
+  document.getElementById('pbp-step').addEventListener('click', () => { stopPbp(); if (pbpIdx < pbp.sampled.drives.length) pbpIdx++; renderPbp(); });
+  document.getElementById('pbp-reset').addEventListener('click', () => { stopPbp(); pbpIdx = 0; renderPbp(); });
+}
+
+async function loadPbp() {
+  try {
+    const { res, data } = await api(`/api/sims/${encodeURIComponent(id)}/playbyplay`);
+    if (!res.ok || !data.sampled || !data.event) throw new Error('simulation_unavailable');
+    pbp = data;
+    const sec = document.getElementById('pbp-section');
+    sec.innerHTML = `<h2 class="sec-title" style="font-size:24px;margin-top:0">Watch a simulation</h2>
+      <p class="reason">${esc(pbp.note)}</p>
+      <div class="proj-score" id="pbp-score">${esc(pbp.event.away.abbr)} 0 — 0 ${esc(pbp.event.home.abbr)}</div>
+      <div class="wp-track"><i id="pbp-wpbar" style="width:${(pbp.winProbStart * 100).toFixed(1)}%"></i></div>
+      <p class="sim-meta" id="pbp-wp">${esc(pbp.event.home.abbr)} win probability: ${(pbp.winProbStart * 100).toFixed(1)}%</p>
+      <div class="pbp-controls">
+        <button class="btn-gold" id="pbp-play">▶ Play</button>
+        <button class="btn-ghost" id="pbp-step">Step drive →</button>
+        <button class="btn-ghost" id="pbp-reset">Reset</button>
+        <span class="sim-meta">${esc(pbp.sampled.totalDrives)} drives sampled · expected score ${esc(pbp.expected.away)}–${esc(pbp.expected.home)}</span>
+      </div>
+      <div id="pbp-drives"></div>`;
+    wirePbp();
+    renderPbp();
+  } catch (e) {
+    document.getElementById('pbp-section').innerHTML = '<p class="reason">Play-by-play sample unavailable for this game.</p>';
+  }
+}
+
+// ------------------------------- main -------------------------------
+async function load() {
+  if (!id) { root.innerHTML = '<div class="card"><p class="reason">No game selected. <a href="/sims" style="color:var(--gold)">Open the Sim Lab</a>.</p></div>'; return; }
+  try {
+    const { res, data: d } = await api(`/api/sims/${encodeURIComponent(id)}`);
+    if (!res.ok || !d.event || !d.sim) throw new Error('simulation_unavailable');
+    const e = d.event, s = d.sim, m = d.market;
+    const r = d.ratings;
+    document.title = `${e.away.name} at ${e.home.name} — Sim | The Sports Genius`;
+    const adjNote = (side) => {
+      const adj = d.injuries && d.injuries.adjustments && d.injuries.adjustments[side];
+      if (!adj || !adj.applied || !adj.applied.length) return '';
+      const team = side === 'home' ? e.home : e.away;
+      const rr = side === 'home' ? r.home : r.away;
+      return `<p class="sim-meta"><b>${esc(team.abbr)} injury adjustment:</b> offense ${rr.offPpg} → ${rr.adjustedOffPpg} pts/game (×${adj.factor}) — ${adj.applied.map(a => esc(a.rule)).join('; ')}.</p>`;
+    };
+    root.innerHTML = `
+    <section class="hero" style="padding:26px 0 6px">
+      <h1 class="display" style="font-size:clamp(30px,5vw,52px)">${esc(e.away.name)} at ${esc(e.home.name)}</h1>
+      <p class="sub">${esc(fmtTime(e.date))}${e.week ? ` · Week ${esc(e.week)}` : ''}${e.venue ? ` · ${esc(e.venue)}` : ''}${e.broadcasts && e.broadcasts.length ? ` · ${esc(e.broadcasts.join(', '))}` : ''}</p>
+    </section>
+
+    <div class="card">
+      <h2 class="sec-title" style="font-size:24px;margin-top:0">10,000-game simulation</h2>
+      ${bar(e.away, s.pAwayWin)}
+      ${bar(e.home, s.pHomeWin)}
+      <p class="proj-score">Projected: ${esc(e.away.abbr)} ${s.awayScoreMean} — ${s.homeScoreMean} ${esc(e.home.abbr)}</p>
+      <p class="reason">Mean score ${s.awayScoreMean}–${s.homeScoreMean} · median ${s.awayScoreMedian}–${s.homeScoreMedian} · margin (home) median ${s.marginMedian > 0 ? '+' : ''}${s.marginMedian}, 25th–75th percentile ${s.marginP25} to ${s.marginP75}, 10th–90th ${s.marginP10} to ${s.marginP90}.${s.pTie > 0.1 ? ` Regulation ties: ${s.pTie}%.` : ''}</p>
+      <p class="sim-meta">Expected points from season ratings: ${esc(e.away.abbr)} ${d.expected.away} (scores ${r.away.offPpg}/g, allows ${r.away.defPag}/g) · ${esc(e.home.abbr)} ${d.expected.home} (scores ${r.home.adjustedOffPpg !== r.home.offPpg ? r.home.adjustedOffPpg + ' adj. from ' + r.home.offPpg : r.home.offPpg}/g, allows ${r.home.defPag}/g) · league avg ${r.leaguePpg}/g · +1.3 home field.</p>
+      ${adjNote('away')}${adjNote('home')}
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 class="sec-title" style="font-size:24px;margin-top:0">Sim vs the market</h2>
+      ${m.available ? `<p class="reason">Consensus across ${esc(m.books)} books (median line). Moneyline: ${esc(e.away.abbr)} ${fmtML(m.moneyline ? m.moneyline.away : null)} · ${esc(e.home.abbr)} ${fmtML(m.moneyline ? m.moneyline.home : null)}${s.marketImpliedHomeWp != null ? ` — the market prices ${esc(e.home.abbr)} at ${s.marketImpliedHomeWp}% to win; the sim says ${s.pHomeWin}% (edge ${s.mlEdgeHome >= 0 ? '+' : ''}${s.mlEdgeHome} pts)` : ''}.</p>
+      <table class="bet-table"><thead><tr><th>Market</th><th>Line</th><th>Sim cover / over %</th><th>Best edge vs −110</th><th>Verdict</th></tr></thead><tbody>
+        <tr><td>Spread</td><td class="num">${fmtSpread(m.spread, e.home.abbr)}</td><td class="num">${s.pHomeCover != null ? `${esc(e.home.abbr)} covers ${s.pHomeCover}% · ${esc(e.away.abbr)} covers ${s.pAwayCover}%` : '—'}</td><td class="num">${s.atsEdgeBest != null ? `${s.atsEdgeBest >= 0 ? '+' : ''}${s.atsEdgeBest} pts` : '—'}</td><td>${verdictPill(s.atsPlay, m.spread == null ? 'NO PLAY — no line' : 'NO PLAY')}</td></tr>
+        <tr><td>Total</td><td class="num">${m.total != null ? m.total : '—'}</td><td class="num">${s.pOver != null ? `Over ${s.pOver}% · Under ${s.pUnder}%` : '—'}</td><td class="num">${s.totalEdgeBest != null ? `${s.totalEdgeBest >= 0 ? '+' : ''}${s.totalEdgeBest} pts` : '—'}</td><td>${verdictPill(s.totalPlay, m.total == null ? 'NO PLAY — no line' : 'NO PLAY')}</td></tr>
+      </tbody></table>
+      <p class="reason">A PLAY needs the sim's probability to beat the −110 break-even (52.38%) by at least 3 points. Anything less is priced in — NO PLAY, and the ledger never counts it.</p>`
+      : `<p class="reason">Live odds are not connected for this build, so there is no market price to beat — every verdict here is <b>NO PLAY</b> by rule. The probabilities above are still the sim's honest read.</p>`}
+    </div>
+
+    <div class="card" style="margin-top:16px" id="pbp-section"><p class="reason">Loading the sampled game…</p></div>
+
+    <div style="margin-top:16px">${propsTable(d.props, e)}</div>
+
+    <h2 class="sec-title" style="margin-top:26px">Injury report <span class="meta" style="font-family:var(--sans);font-size:13px">— ESPN, ${d.injuries && d.injuries.available ? 'updated ' + esc(String(d.injuries.fetchedAt || '').slice(0, 16).replace('T', ' ')) + ' UTC' : 'unavailable'}</span></h2>
+    <div class="grid">
+      ${injPanel(e.away.name, d.injuries && d.injuries.available ? d.injuries.away : null)}
+      ${injPanel(e.home.name, d.injuries && d.injuries.available ? d.injuries.home : null)}
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h3 style="margin-top:0">How Josie's sim works</h3>
+      <p class="sim-meta">Drive-by-drive Monte Carlo: each team gets ~12 drives; every drive's outcome (punt/turnover, field goal, touchdown…) is drawn from the league's real drive distribution, scaled so the team's expected points match its season scoring rate against this opponent's defense, plus 1.3 points of home field. 10,000 games per matchup. Ratings come from ESPN season points for/against${d.ratingsMeta && d.ratingsMeta.stale ? ' (bundled snapshot — the live feed was unreachable)' : ''}.<br><br>
+      <b>Injury rule (conservative, offense only):</b> a starting QB listed Out or on Injured Reserve cuts his team's expected scoring by 8% (×0.92); the team's #1 rusher or #1 receiver (by ESPN season leaders) Out/IR cuts it 2% each (×0.98, max two); the combined factor never goes below ×0.85. Questionable/Doubtful players are shown but never priced — too uncertain. Defensive injuries are listed but not adjusted in v1: pricing them off a headline would be guesswork.<br><br>
+      Confidence is the raw simulated probability — never inflated. A pick is only a PLAY when the sim beats the −110 break-even (52.38%) by 3+ points; otherwise it's NO PLAY and never enters the public record. ${esc(d.disclaimer || '')}</p>
+    </div>`;
+    loadPbp();
+  } catch (err) {
+    root.innerHTML = '<div class="card"><p class="reason">Could not load this game\'s sim. <a href="/sims" style="color:var(--gold)">Back to the Sim Lab</a>.</p></div>';
+  }
+}
+load();
