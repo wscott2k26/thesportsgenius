@@ -32,12 +32,16 @@ function card(e) {
   </div>`;
 }
 
+let loadSequence = 0;
 async function load() {
+  const request = ++loadSequence;
+  const league = current;
   const wrap = document.getElementById('scores-wrap');
   try {
-    const { res, data } = await api('/api/scores?league=' + current);
-    if (!res.ok || !data?.leagues?.[current]) throw new Error('score_service_unavailable');
-    const lg = data.leagues[current];
+    const { res, data } = await api('/api/scores?league=' + league);
+    if (request !== loadSequence) return;
+    if (!res.ok || !data?.leagues?.[league]) throw new Error('score_service_unavailable');
+    const lg = data.leagues[league];
     const warning = document.getElementById('delayed-note');
     // Distinguish a provider outage from a legitimate off-day with zero games.
     if (lg.error && !(lg.events || []).length) {
@@ -59,10 +63,13 @@ async function load() {
     wrap.innerHTML = displayGames.length ? displayGames.map(card).join('')
       : '<div class="card"><p class="reason">No games on the schedule right now.</p></div>';
     if (warning) {
-      warning.textContent = '⚠ Live feed hiccup — showing the last cached scores.';
+      const stamp = new Date(lg.fetchedAt || '');
+      const updated = Number.isFinite(stamp.getTime()) ? ' Last updated: ' + stamp.toLocaleString() + '.' : '';
+      warning.textContent = '⚠ Score feed delayed — showing cached scores.' + updated;
       warning.style.display = lg.delayed ? '' : 'none';
     }
   } catch {
+    if (request !== loadSequence) return;
     const warning = document.getElementById('delayed-note');
     if (warning) {
       warning.textContent = '⚠ Live score service temporarily unreachable.';
