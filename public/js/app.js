@@ -192,18 +192,22 @@ export async function loadTicker() {
   try {
     const { res, data } = await api('/api/scores');
     if (!res.ok || !data?.leagues) throw new Error('scores unavailable');
-    const live = [], upcoming = [];
+    const live = [], upcoming = [], finals = [];
     for (const lg of Object.keys(data.leagues)) {
-      for (const e of data.leagues[lg].events || []) {
-        if (e.status?.state === 'in') {
-          live.push(`<span class="live">● LIVE</span> ${esc(e.away?.abbr)} ${esc(e.away?.score)} — ${esc(e.home?.abbr)} ${esc(e.home?.score)} <span class="dot">•</span> ${esc(e.status.shortDetail || '')}`);
-        } else if (e.status?.state === 'pre' && isToday(e.date)) {
+      const info=data.leagues[lg];
+      for (const e of info.events || []) {
+        if (e.status?.state === 'in' && (!info.delayed || isToday(e.date))) {
+          live.push(`<span class="${info.delayed?'dot':'live'}">${info.delayed?'SNAPSHOT':'● LIVE'}</span> ${esc(e.away?.abbr)} ${esc(e.away?.score)} — ${esc(e.home?.abbr)} ${esc(e.home?.score)} <span class="dot">•</span> ${esc(e.status.shortDetail || '')}`);
+        } else if (e.status?.state === 'post' && isToday(e.date)) {
+          finals.push(`${esc(e.away?.abbr)} ${esc(e.away?.score)} — ${esc(e.home?.abbr)} ${esc(e.home?.score)} FINAL${info.delayed?' (snapshot)':''}`);
+        } else if (e.status?.state === 'pre' && isToday(e.date) && new Date(e.date).getTime()>=Date.now()) {
           upcoming.push(`${esc(e.away?.abbr)} vs ${esc(e.home?.abbr)} <span class="dot">•</span> ${esc(fmtTime(e.date))}`);
         }
       }
     }
-    const bits = [...live, ...upcoming].slice(0, 14);
-    renderTicker(bits.length ? bits.join(' <span class="dot">•</span> ') : 'No games scheduled today — check back soon');
+    const bits = [...live, ...upcoming, ...finals].slice(0,14);
+    const degraded=data.feedStatus==='degraded';
+    renderTicker(bits.length ? (degraded?'Scores may be delayed <span class="dot">•</span> ':'')+bits.join(' <span class="dot">•</span> ') : degraded?'Some score feeds unavailable or delayed — check Scores':'No games scheduled today — check back soon');
   } catch {
     renderTicker('Live scores temporarily unavailable — retrying shortly');
   }
@@ -454,15 +458,16 @@ function renderSGVenueStrip(){
 async function renderSGGames(){
  const el=document.getElementById('sg-games-list');if(!el)return;
  try{
- const {data}=await api('/api/scores');
- const games=Object.entries(data.leagues||{}).flatMap(([league,info])=>(info.events||[]).filter(e=>e.status.state==='in'||(e.status.state==='pre'&&isToday(e.date))).map(e=>({...e,league})));
+ const {res,data}=await api('/api/scores');
+ if(!res.ok)throw Error('scores unavailable');
+ const games=Object.entries(data.leagues||{}).flatMap(([league,info])=>(info.events||[]).filter(e=>(e.status.state==='in'&&(!info.delayed||isToday(e.date)))||(e.status.state==='pre'&&isToday(e.date)&&Date.parse(e.date)>=Date.now())).map(e=>({...e,league,delayed:info.delayed})));
  games.sort((a,b)=>(a.status.state==='in'?0:1)-(b.status.state==='in'?0:1)||new Date(a.date)-new Date(b.date));
  el.innerHTML=games.length?games.slice(0,5).map(e=>{
  const query=(e.away.name||e.away.abbr)+' vs '+(e.home.name||e.home.abbr)+' '+e.league+' official live game';
  const yt='https://www.youtube.com/results?search_query='+encodeURIComponent(query);
  const broadcasts=(e.broadcasts||[]).map(x=>esc(x)).join(', ');
- return '<div class="sg-game"><div><strong class="sg-mini-match">'+sgTeamLogo(e.league,e.away.abbr,e.away.logo)+esc(e.away.abbr)+' vs '+sgTeamLogo(e.league,e.home.abbr,e.home.logo)+esc(e.home.abbr)+'</strong><small>'+esc(e.league.toUpperCase())+'</small></div><small>'+(e.status.state==='in'?'LIVE '+esc(e.away.score)+'-'+esc(e.home.score):esc(fmtTime(e.date)))+'</small><a class="sg-gamecenter-link" href="/game?league='+encodeURIComponent(e.league)+'&id='+encodeURIComponent(e.id)+'">Open Game Center →</a><div class="sg-watch-row"><span>'+ (broadcasts?'TV / Stream: '+broadcasts:'Broadcast not listed')+'</span><a href="'+esc(yt)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube for official coverage of '+esc(e.away.abbr)+' versus '+esc(e.home.abbr)+'">Search YouTube ↗</a></div></div>';
- }).join(''):'<p class="reason">No live or upcoming games right now.</p>';
+ return '<div class="sg-game"><div><strong class="sg-mini-match">'+sgTeamLogo(e.league,e.away.abbr,e.away.logo)+esc(e.away.abbr)+' vs '+sgTeamLogo(e.league,e.home.abbr,e.home.logo)+esc(e.home.abbr)+'</strong><small>'+esc(e.league.toUpperCase())+'</small></div><small>'+(e.status.state==='in'?(e.delayed?'SNAPSHOT ':'LIVE ')+esc(e.away.score)+'-'+esc(e.home.score):esc(fmtTime(e.date)))+'</small>'+(e.source==='odds_api_scores'?'<span class="delayed-note">Alternate score provider</span>':'<a class="sg-gamecenter-link" href="/game?league='+encodeURIComponent(e.league)+'&id='+encodeURIComponent(e.id)+'">Open Game Center →</a>')+'<div class="sg-watch-row"><span>'+ (broadcasts?'TV / Stream: '+broadcasts:'Broadcast not listed')+'</span><a href="'+esc(yt)+'" target="_blank" rel="noopener noreferrer" aria-label="Search YouTube for official coverage of '+esc(e.away.abbr)+' versus '+esc(e.home.abbr)+'">Search YouTube ↗</a></div></div>';
+ }).join(''):(data.feedStatus==='degraded'?'<p class="reason">Some score feeds unavailable or delayed. See Scores.</p>':'<p class="reason">No live or upcoming games right now.</p>');
  }catch{el.textContent='Games unavailable right now. See all scores.'}
 }
 
