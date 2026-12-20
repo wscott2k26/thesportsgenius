@@ -12,10 +12,10 @@ function teamLine(t, isHome) {
   </div>`;
 }
 
-function card(e) {
+function card(e, delayed = false) {
   const st = e.status.state;
   const fallback = e.source === 'odds_api_scores';
-  const chip = st === 'unknown' ? `<span class="status-chip">Status unconfirmed</span>` : st === 'in' && fallback ? `<span class="status-chip">Score snapshot</span>` : st === 'in' ? `<span class="status-chip live">● ${esc(e.status.shortDetail || 'LIVE')}</span>`
+  const chip = st === 'unknown' ? `<span class="status-chip">Status unconfirmed</span>` : st === 'in' && (fallback || delayed) ? `<span class="status-chip">Score snapshot</span>` : st === 'in' ? `<span class="status-chip live">● ${esc(e.status.shortDetail || 'LIVE')}</span>`
     : st === 'post' ? `<span class="status-chip">Final</span>`
     : `<span class="status-chip">${esc(fmtTime(e.date))}</span>`;
   const score = (t) => t.score != null ? `<span class="score-num ${t.winner ? 'winner' : ''}">${esc(t.score)}</span>` : '<span class="score-num"></span>';
@@ -41,7 +41,7 @@ async function load() {
   try {
     const { res, data } = await api('/api/scores?league=' + league + (league === 'ncaaf' ? '&scoreFallback=1' : ''));
     if (request !== loadSequence) return;
-    if (!res.ok || !data?.leagues?.[league]) throw new Error('score_service_unavailable');
+    if (!data?.leagues?.[league]) throw new Error('score_service_unavailable');
     const lg = data.leagues[league];
     const warning = document.getElementById('delayed-note');
     // Distinguish a provider outage from a legitimate off-day with zero games.
@@ -54,20 +54,20 @@ async function load() {
       return;
     }
     const events = [...(lg.events || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const live = events.filter(e => e.status.state === 'in');
-    const upcoming = events.filter(e => e.status.state === 'pre' && isToday(e.date));
+    const live = events.filter(e => e.status.state === 'in' && (!lg.delayed || isToday(e.date)));
+    const upcoming = events.filter(e => e.status.state === 'pre' && isToday(e.date) && (!lg.delayed || Date.parse(e.date)>=Date.now()));
     const done = events.filter(e => e.status.state === 'post' && isToday(e.date));
     // Show today's games first; on off-days show the next scheduled games instead of a blank scoreboard.
     const unknown = events.filter(e => e.status.state === 'unknown' && isToday(e.date));
     const ordered = [...live, ...upcoming, ...done, ...unknown];
     const nextGames = events.filter(e => e.status.state === 'pre' && new Date(e.date).getTime() >= Date.now()).slice(0, 16);
     const displayGames = ordered.length ? ordered : nextGames;
-    wrap.innerHTML = displayGames.length ? displayGames.map(card).join('')
+    wrap.innerHTML = displayGames.length ? displayGames.map(e=>card(e,lg.delayed)).join('')
       : '<div class="card"><p class="reason">No games on the schedule right now.</p></div>';
     if (warning) {
       const stamp = new Date(lg.fetchedAt || '');
       const updated = Number.isFinite(stamp.getTime()) ? ' Last updated: ' + stamp.toLocaleString() + '.' : '';
-      warning.textContent = (lg.source === 'odds_api_scores' ? '⚠ ESPN unavailable — alternate score snapshot, refreshed at most once per 24 hours; not live.' : '⚠ Score feed delayed — showing cached scores.') + updated;
+      warning.textContent = (lg.source === 'odds_api_scores' ? '⚠ ESPN unavailable — The Odds API snapshot (not live; refreshed at most daily, subject to quota).' : '⚠ Score feed delayed — showing cached scores.') + updated;
       warning.style.display = lg.delayed ? '' : 'none';
     }
   } catch {

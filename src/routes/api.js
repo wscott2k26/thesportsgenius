@@ -8,7 +8,7 @@ import { getPicks, trackRecord, DISCLAIMER } from '../picks.js';
 import { handleChat, FREE_CHATS_PER_DAY } from '../chat.js';
 import { getOdds, oddsAvailable, findOddsForPick, bestMoneyline, matchAffiliate, profitFor, getEventProps } from '../providers/odds.js';
 import { getMarketCoverage, getMovements, getLineHistory, movementSummary } from '../providers/movement.js';
-import { getCollegeScoreFallback } from '../providers/college-score-fallback.js';
+import { getScoreFallback } from '../providers/score-fallback.js';
 import { getSplits, splitsAvailable, SPLITS_UNAVAILABLE_NOTE } from '../providers/splits.js';
 import { isAdmin } from './auth.js';
 import { listOwnerAttested, addOwnerAttested } from '../attested-records.js';
@@ -100,22 +100,34 @@ router.get('/verified-picks.csv',(req,res)=>{
 router.get('/ledger-integrity',(req,res)=>res.json({...integrity(),notice:'Local SHA-256 hash chain; independent anchoring not yet configured.'}));
 
 // ---- scores ----
+// The public scoreboard may use an alternate provider; model/ledger/ESPN IDs never do.
+const scoreFeedStates=new Map();
 router.get('/scores', async (req, res) => {
-  const league = String(req.query.league || '').toLowerCase();
-  const keys = league ? [league] : LEAGUE_KEYS;
-  if (league && !LEAGUES[league]) return res.status(400).json({ error: 'unknown league' });
+  const league=String(req.query.league||'').toLowerCase();
+  const keys=league?[league]:LEAGUE_KEYS;
+  if(league&&!LEAGUES[league])return res.status(400).json({error:'unknown league'});
   try {
-    const out = {};
-    await Promise.all(keys.map(async (lg) => {
-      try { out[lg] = await getScoreboard(lg); }
-      catch (e) { out[lg] = { events: [], error: String(e.message || e) }; }
-      if (league === 'ncaaf' && lg === 'ncaaf' && req.query.scoreFallback === '1' && out[lg].error && !out[lg].events?.length) {
-        const fallback = await getCollegeScoreFallback();
-        if (fallback) out[lg] = fallback;
+    const out={};
+    await Promise.all(keys.map(async lg=>{
+      try{out[lg]=await getScoreboard(lg);}
+      catch(e){out[lg]={events:[],error:String(e.message||e)};}
+      if(out[lg].error||out[lg].delayed){
+        const primaryError=out[lg].error||'espn_delayed';
+        const fallback=await getScoreFallback(lg);
+        if(fallback && (fallback.fetchedAt>=String(out[lg].fetchedAt||'')||!out[lg].events?.length)){
+          out[lg]={...fallback,primaryError};
+        }
+      }
+      const state=out[lg].error&&!out[lg].events?.length?'unavailable':out[lg].delayed?'delayed':'live';
+      out[lg].feedStatus=state;
+      if(scoreFeedStates.get(lg)!==state){
+        scoreFeedStates.set(lg,state);
+        console.info('[score feed]',lg,state,out[lg].primaryError||out[lg].error||'ok');
       }
     }));
-    res.json({ leagues: out, fetchedAt: new Date().toISOString() });
-  } catch (e) { res.status(502).json({ error: 'upstream unavailable' }); }
+    const status=Object.values(out).every(x=>x.feedStatus==='unavailable')?'unavailable':Object.values(out).every(x=>x.feedStatus==='live')?'live':'degraded';
+    res.status(status==='unavailable'?503:200).json({leagues:out,feedStatus:status,fetchedAt:new Date().toISOString()});
+  }catch{res.status(502).json({error:'upstream unavailable',feedStatus:'unavailable'});}
 });
 
 router.get('/news', async (req, res) => {

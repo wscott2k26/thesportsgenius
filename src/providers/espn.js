@@ -220,6 +220,7 @@ export async function fetchTeams(leagueKey, { fetchFn = fetch } = {}) {
 // and mark the payload `delayed: true` so the UI shows it.
 const cache = new Map();
 const scoreboardInflight = new Map();
+const scoreboardDenials = new Map();
 const TTL = { scoreboard: 60_000, standings: 10 * 60_000, teams: 24 * 60 * 60_000 };
 
 async function cached(kind, key, ttl, loader) {
@@ -239,10 +240,22 @@ async function cached(kind, key, ttl, loader) {
 
 export async function getScoreboard(leagueKey, opts = {}) {
   const key = `sb:${leagueKey}`;
+  const denied = scoreboardDenials.get(key);
+  if (denied && Date.now() < denied.until) {
+    const old=cache.get(key);
+    if(old)return {...old.data,delayed:true,error:denied.message};
+    throw new Error(denied.message);
+  }
   if (scoreboardInflight.has(key)) return scoreboardInflight.get(key);
   const pending = cached('scoreboard', key, TTL.scoreboard, async () => {
-    const events = await fetchScoreboard(leagueKey, opts);
-    return { events, fetchedAt: new Date().toISOString() };
+    try {
+      const events=await fetchScoreboard(leagueKey,opts);
+      scoreboardDenials.delete(key);
+      return {events,fetchedAt:new Date().toISOString()};
+    }catch(e){
+      if(/^espn_http_(403|429)$/.test(String(e.message)))scoreboardDenials.set(key,{until:Date.now()+15*60000,message:e.message});
+      throw e;
+    }
   });
   scoreboardInflight.set(key, pending);
   try { return await pending; } finally {
@@ -264,7 +277,7 @@ export async function getTeams(leagueKey, opts = {}) {
   });
 }
 
-export function clearCache() { cache.clear(); }
+export function clearCache() { cache.clear(); scoreboardDenials.clear(); }
 
 
 export async function fetchHistoricalScoreboard(leagueKey, yyyymmdd, { fetchFn = fetch } = {}) {
