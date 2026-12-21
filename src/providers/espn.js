@@ -1,7 +1,7 @@
 // ESPN provider for The Sports Genius: fetches ESPN's public JSON endpoints and
 // normalizes into our own shapes. App code talks to this module, never raw ESPN.
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
-const UA = { 'User-Agent': 'SportsGenius/1.0' };
+// Use standard fetch headers; do not override the client User-Agent.
 
 export const LEAGUES = {
   nfl:   { sport: 'football',   league: 'nfl',              label: 'NFL',        emoji: '🏈' },
@@ -18,7 +18,7 @@ export const LEAGUE_KEYS = Object.keys(LEAGUES);
 export const HOME_EDGE = { nfl: 0.06, nba: 0.05, wnba: 0.05, mlb: 0.03, nhl: 0.04, ncaaf: 0.05, ncaab: 0.05 };
 
 async function getJson(url, fetchFn = fetch) {
-  const res = await fetchFn(url, { headers: UA, signal: AbortSignal.timeout(8000) });
+  const res = await fetchFn(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`espn_http_${res.status}`);
   return res.json();
 }
